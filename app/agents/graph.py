@@ -4,29 +4,30 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_tavily import TavilySearch
 from langgraph.graph import StateGraph, START, END
 from app.core.config import get_settings
-from app.rag.state import AgentState, RouteDecision, EvidenceGrade
+from app.agents.state import AgentState, RouteDecision, EvidenceGrade
 from app.rag.vectorstore import get_retriever
+from app.core.llm_factory import get_llm
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-_llm = None
 _web_search = None
 
-def llm():
-    global _llm
-    if _llm is None:
-        if not settings.google_api_key:
-            raise RuntimeError("GEMINI_API_KEY is missing")
-        _llm = ChatGoogleGenerativeAI(model=settings.gemini_model, temperature=0, api_key=settings.google_api_key)
-    return _llm
+def llm(role: str = "default"):
+    return get_llm(role=role, temperature=0.0)
 
 def web_search_tool():
     global _web_search
     if _web_search is None:
         if not settings.tavily_api_key:
             raise RuntimeError("TAVILY_API_KEY is missing")
-        _web_search = TavilySearch(tavily_api_key=settings.tavily_api_key, max_results=5, topic="general", include_answer=True, include_raw_content=False)
+        _web_search = TavilySearch(
+            tavily_api_key=settings.tavily_api_key,
+            max_results=5,
+            topic="general",
+            include_answer=True,
+            include_raw_content=False,
+        )
     return _web_search
 
 def add_trace(state: AgentState, message: str):
@@ -60,8 +61,7 @@ def grade_kb(state: AgentState):
         Private company HR KB evidence:\n{context}
         Return good only if the evidence is sufficient to answer confidently and specifically.
         Otherwise return weak. JSON: {{"grade":"good"}} or {{"grade":"weak"}}.
-        """)
-    
+    """)
     return {"kb_grade": grade.grade, "trace": add_trace(state, f"KB evidence grade → {grade.grade.upper()}")}
 
 def after_kb(state: AgentState) -> Literal["generate_from_kb", "search_web"]:
@@ -73,7 +73,6 @@ def search_web(state: AgentState):
     if isinstance(result, dict):
         if result.get("answer"):
             lines.append("Search answer: " + result["answer"])
-
         for item in result.get("results", []):
             title, url, content = item.get("title", ""), item.get("url", ""), item.get("content", "")
             lines.append(f"Title: {title}\nURL: {url}\nContent: {content}")
@@ -94,16 +93,14 @@ def grade_web(state: AgentState):
         Web evidence:\n{state['web_results']}
         Return good if the evidence is sufficient and directly relevant; otherwise weak.
         Return valid JSON like {{"grade":"good"}}.
-        """)
+    """)
     return {"web_grade": grade.grade, "trace": add_trace(state, f"Web evidence grade → {grade.grade.upper()}")}
 
 def after_web(state: AgentState) -> Literal["generate_from_web", "rewrite_query", "insufficient"]:
     if state["web_grade"] == "good":
         return "generate_from_web"
-    
     if state["retry_count"] < settings.max_retries:
         return "rewrite_query"
-    
     return "insufficient"
 
 def rewrite_query(state: AgentState):
@@ -111,8 +108,7 @@ def rewrite_query(state: AgentState):
         Rewrite this HR/employee-support question for better private knowledge retrieval and public web search.
         Preserve intent, add useful HR/policy keywords, do not answer, return only the query.
         Question: {state['question']}
-        """).content.strip()
-    
+    """).content.strip()
     return {
         "current_query": rewritten,
         "retry_count": state["retry_count"] + 1,
@@ -120,23 +116,19 @@ def rewrite_query(state: AgentState):
     }
 
 def generate_from_kb(state: AgentState):
-    context = "\n\n".join(f"[Source: {d.metadata.get('source','unknown')}]\n{d.page_content}" for d in state["kb_docs"])
+    context = "\n\n".join(f"\n{d.page_content}" for d in state["kb_docs"])
     answer = llm().invoke(f"""
         You are an enterprise HR policy and employee support copilot. Answer ONLY from the private company HR KB below.
         Be concise, practical, respectful, and policy-grounded. If steps are present, present them clearly.
         Do not invent policy details. Mention that the answer is based on the company's private knowledge base.
         Question: {state['question']}\n\nPrivate KB:\n{context}
-        """).content
-    citations = []
-    seen = set()
-
+    """).content
+    citations, seen = [], set()
     for d in state["kb_docs"]:
         src = d.metadata.get("source", "Private KB")
-
         if src not in seen:
             seen.add(src)
-            citations.append({"title": src.split("/")[-1], "url": "", "type": "private_kb"})
-
+            citations.append({"title": src.split("/")[-1].split("\\")[-1], "url": "", "type": "private_kb"})
     return {"answer": answer, "source_used": "private_kb", "citations": citations, "trace": add_trace(state, "Answer generation → PRIVATE KB")}
 
 def generate_from_web(state: AgentState):
@@ -144,8 +136,7 @@ def generate_from_web(state: AgentState):
         You are an enterprise HR policy and employee support copilot. The private company HR KB was insufficient.
         Answer ONLY from the web evidence below. Clearly say this is external public information and may require HR validation before being treated as company policy or employment guidance.
         Question: {state['question']}\n\nWeb evidence:\n{state['web_results']}
-        """).content
-    
+    """).content
     return {"answer": answer, "source_used": "web_search", "trace": add_trace(state, "Answer generation → WEB SEARCH")}
 
 def direct_answer(state: AgentState):
@@ -161,7 +152,6 @@ def insufficient(state: AgentState):
 
 def build_graph():
     graph = StateGraph(AgentState)
-    
     for name, fn in {
         "route_question": route_question,
         "retrieve_kb": retrieve_kb,
@@ -187,7 +177,6 @@ def build_graph():
     graph.add_edge("generate_from_web", END)
     graph.add_edge("direct_answer", END)
     graph.add_edge("insufficient", END)
-
     return graph.compile()
 
 agent_graph = build_graph()
@@ -206,5 +195,4 @@ def ask(question: str):
         "trace": [],
         "citations": [],
     }
-    
     return agent_graph.invoke(initial)

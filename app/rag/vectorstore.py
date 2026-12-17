@@ -1,7 +1,7 @@
 import hashlib
 import time
 from pathlib import Path
-from pinecone import Pinecone , ServerlessSpec
+from pinecone import Pinecone, ServerlessSpec
 from langchain_pinecone import PineconeVectorStore
 from langchain_huggingface import HuggingFaceEmbeddings
 from app.core.config import get_settings
@@ -26,12 +26,16 @@ EMBEDDING_DIMENSIONS = {
 
 def get_embedding_dimension(model_name: str | None = None) -> int:
     name = (model_name or settings.embedding_model or "").strip()
-    if not name: raise RuntimeError("Embedding model is not configured")
+    if not name:
+        raise RuntimeError("Embedding model is not configured")
     normalized = name.lower()
 
-    if normalized in EMBEDDING_DIMENSIONS: return EMBEDDING_DIMENSIONS[normalized]
-    if "all-minilm" in normalized: return 384
-    if "all-mpnet" in normalized: return 768
+    if normalized in EMBEDDING_DIMENSIONS:
+        return EMBEDDING_DIMENSIONS[normalized]
+    if "all-minilm" in normalized:
+        return 384
+    if "all-mpnet" in normalized:
+        return 768
 
     raise ValueError(
         f"Unsupported embedding model '{model_name or settings.embedding_model}' for Pinecone. "
@@ -44,7 +48,7 @@ def get_embeddings():
         model_name = settings.embedding_model or "sentence-transformers/all-MiniLM-L6-v2"
         _embeddings = HuggingFaceEmbeddings(
             model_name=model_name,
-            model_kwargs={"device": "cpu"}, # Optional: specify device ('cpu', 'cuda', or 'mps') and normalization
+            model_kwargs={"device": "cpu"},
             encode_kwargs={"normalize_embeddings": True},
         )
     return _embeddings
@@ -59,7 +63,6 @@ def ensure_index():
     if settings.pinecone_index_name in names:
         index_info = pc.describe_index(settings.pinecone_index_name)
         current_dimension = getattr(index_info, "dimension", None)
-
         if current_dimension is None and isinstance(index_info, dict):
             current_dimension = index_info.get("dimension")
 
@@ -69,8 +72,7 @@ def ensure_index():
                 f"but embedding model '{settings.embedding_model}' requires {desired_dimension}. "
                 "Update your embedding model or manually recreate the index."
             )
-
-    if settings.pinecone_index_name not in [x["name"] for x in pc.list_indexes()]:
+    else:
         pc.create_index(
             name=settings.pinecone_index_name,
             dimension=desired_dimension,
@@ -86,8 +88,11 @@ def get_vectorstore():
     global _vectorstore
     if _vectorstore is None:
         index = ensure_index()
-        _vectorstore = PineconeVectorStore(index=index, embedding=get_embeddings(), namespace=settings.pinecone_namespace)
-
+        _vectorstore = PineconeVectorStore(
+            index=index,
+            embedding=get_embeddings(),
+            namespace=settings.pinecone_namespace,
+        )
     return _vectorstore
 
 def get_retriever():
