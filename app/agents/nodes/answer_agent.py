@@ -23,7 +23,6 @@ def generate_from_kb(state: SynthesisState) -> dict:
         "trace": append_trace(state.get("trace"), "Answer Agent → PRIVATE KB"),
     }
 
-
 def generate_from_web(state: SynthesisState) -> dict:
     answer = get_llm(role="synthesizer", temperature=0.0).invoke(
         GENERATE_FROM_WEB_PROMPT.format(
@@ -37,7 +36,6 @@ def generate_from_web(state: SynthesisState) -> dict:
         "trace": append_trace(state.get("trace"), "Answer Agent → WEB SEARCH"),
     }
 
-
 def direct_answer(state: SynthesisState) -> dict:
     answer = get_llm(role="synthesizer", temperature=0.0).invoke(
         DIRECT_ANSWER_PROMPT.format(question=state["question"])
@@ -47,7 +45,6 @@ def direct_answer(state: SynthesisState) -> dict:
         "source_used": "direct",
         "trace": append_trace(state.get("trace"), "Answer Agent → DIRECT"),
     }
-
 
 def insufficient(state: SynthesisState) -> dict:
     return {

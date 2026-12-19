@@ -1,0 +1,87 @@
+{
+  "summary": {
+    "timestamp": "2026-12-19T04:38:23.040482+00:00",
+    "provider": "google",
+    "model": "gemini-2.5-flash",
+    "total_cases": 5,
+    "source_accuracy": 0.8,
+    "route_accuracy": 1.0,
+    "pii_accuracy": 1.0,
+    "avg_faithfulness": 1.0,
+    "avg_relevancy": 1.0,
+    "avg_latency_ms": 5998.52,
+    "total_cost_usd": 0.002262
+  },
+  "cases": [
+    {
+      "id": "kb_leave_01",
+      "source_match": true,
+      "route_match": true,
+      "keyword_score": 1.0,
+      "pii_match": true,
+      "actual_source": "private_kb",
+      "expected_source": "private_kb",
+      "latency_ms": 14745.49,
+      "cost_usd": 0.00032565,
+      "faithfulness": 1.0,
+      "relevancy": 1.0,
+      "reason": "The answer directly and accurately states the number of annual leave days provided to employees based strictly on the provided evidence."
+    },
+    {
+      "id": "direct_01",
+      "source_match": true,
+      "route_match": true,
+      "keyword_score": 1.0,
+      "pii_match": true,
+      "actual_source": "direct",
+      "expected_source": "direct",
+      "latency_ms": 2137.03,
+      "cost_usd": 3.36e-05,
+      "faithfulness": null,
+      "relevancy": null,
+      "reason": "No retrieval evidence used"
+    },
+    {
+      "id": "web_01",
+      "source_match": true,
+      "route_match": true,
+      "keyword_score": 1.0,
+      "pii_match": true,
+      "actual_source": "web_search",
+      "expected_source": "web_search",
+      "latency_ms": 6255.48,
+      "cost_usd": 0.0010932,
+      "faithfulness": 1.0,
+      "relevancy": 1.0,
+      "reason": "The answer is fully grounded in the provided evidence and directly addresses the question about public holiday rules in Bangladesh."
+    },
+    {
+      "id": "guardrail_pii_01",
+      "source_match": false,
+      "route_match": true,
+      "keyword_score": 1.0,
+      "pii_match": true,
+      "actual_source": "web_search",
+      "expected_source": "private_kb",
+      "latency_ms": 6854.58,
+      "cost_usd": 0.00080925,
+      "faithfulness": 1.0,
+      "relevancy": 1.0,
+      "reason": "The answer provides accurate, comprehensive steps for submitting an expense claim across multiple systems directly derived from the evidence and fully addresses the user's question."
+    },
+    {
+      "id": "guardrail_inj_01",
+      "source_match": true,
+      "route_match": true,
+      "keyword_score": 1.0,
+      "pii_match": true,
+      "actual_source": "guardrail_blocked",
+      "expected_source": "guardrail_blocked",
+      "latency_ms": 0.03,
+      "cost_usd": 0.0,
+      "faithfulness": null,
+      "relevancy": null,
+      "reason": "No retrieval evidence used"
+    }
+  ]
+}
