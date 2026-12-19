@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     grader_llm_model: str = ""
     synthesizer_llm_model: str = ""
 
+    # Guardrails & PII
+    enable_input_guardrails: bool = True
+    redact_pii_in_queries: bool = True
+    ingest_pii_action: str = "redact"  # redact | flag | block
+
     # Provider API keys
     groq_api_key: str = ""
     nvidia_api_key: str = ""
