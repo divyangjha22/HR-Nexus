@@ -84,3 +84,13 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
     callback = LLMObservabilityCallback(provider=resolved_provider, model=resolved_model, role=role)
 
     return _build_chat_model(resolved_provider, resolved_model, temperature, callbacks=[callback])
+
+def get_structured_llm(schema, role: str = "default", provider: str | None = None, model: str | None = None):
+    """Returns a structured-output LLM compatible across Google, Groq, OpenAI, Anthropic, and NVIDIA."""
+    resolved_provider = (provider or settings.active_llm_provider or "google").strip().lower()
+    chat_model = get_llm(provider=provider, model=model, temperature=0.0, role=role)
+
+    if resolved_provider == "groq":
+        return chat_model.with_structured_output(schema, method="json_mode")
+
+    return chat_model.with_structured_output(schema)
