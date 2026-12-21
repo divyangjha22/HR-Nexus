@@ -1,293 +1,288 @@
-# HR-Nexus - Enterprise HR Policy & Employee Support Agentic RAG Copilot
+# HR-Nexus — Enterprise HR Policy & Employee Support Agentic RAG Copilot
 
-An end-to-end Forward Deployed Engineer (FDE) project that converts an Agentic RAG workflow into a deployable internal HR product using LangGraph, FastAPI, Pinecone, Gemini/Groq/OpenAI, Tavily, HTML, CSS, and JavaScript.
+An end-to-end Forward Deployed Engineer (FDE) project that transforms a Corrective/Adaptive Agentic RAG workflow into a deployable internal HR platform using **LangGraph**, **FastAPI**, **Pinecone**, **multi-provider LLMs** (Google Gemini, OpenAI, Anthropic, Groq, NVIDIA), **Tavily**, and a **zero-build-step 4-workspace AI Studio UI**.
 
-## 1. Business Problem
+---
 
-### Problem:
-PeoplePrime Technologies (fictional) with 5000+ employees has a large internal HR knowledge base containing leave policies, remote-work guidelines, attendance rules, payroll information,  employee benefits, onboarding and offboarding procedures, code-of-conduct guidelines, employee-record policies, and HR forms. 
+## Table of Contents
 
-Although this information already exists, employees still contact HR repeatedly because they cannot quickly identify the correct document or understand which
-policy applies to their situation.
+1. [Business Problem & Solution](#business-problem--solution)
+2. [Architecture Overview](#architecture-overview)
+3. [Key Features](#key-features)
+4. [UI Workspaces & Interactive Layer](#ui-workspaces--interactive-layer)
+5. [Project Structure](#project-structure)
+6. [Configuration (`.env`)](#configuration-env)
+7. [Quickstart](#quickstart)
+8. [API Reference](#api-reference)
+9. [Evaluation Suite](#evaluation-suite)
+10. [Security & Compliance](#security--compliance)
 
-Traditional keyword search often returns multiple documents rather than one clear answer. A normal chatbot introduces another risk: it may confidently generate an answer even when reliable company evidence is unavailable. Some employee questions may also depend on current public information that has not yet been added to the private HR knowledge base.
+---
 
-### The core business challenge:
-Employees need fast HR answers, while the company needs those answers to be grounded, trustworthy, transparent, and based on approved private company knowledge whenever possible.
+## Business Problem & Solution
 
-### Why Simple RAG Is Not Enough
+**PeoplePrime Technologies** (fictional, 5,000+ employees) maintains an extensive internal HR knowledge base covering leave policies, remote work, attendance, payroll, benefits, onboarding/offboarding, code of conduct, and HR forms. Employees still repeatedly contact HR because keyword search returns scattered documents, while naive chatbots risk hallucinating policies or missing current external labor regulations.
 
-| Simple RAG | Problem in the real world |
-|---|---|
-| Question -> Retrieve -> Generate | Retrieved chunks may be weak, outdated, or unrelated, but the model may still generate an HR answer. |
-| Uses only the private KB | It cannot answer well when required information is missing or when current public information is needed. |
-| No evidence decision | The application does not decide whether the retrieved HR evidence is strong enough before answering. |
+**HR-Nexus solves this with a grounded, auditable multi-agent pipeline:**
 
-### Example
-An employee asks:
+1. Screens every query and uploaded document for **PII** and **prompt injection**.
+2. Routes requests via a **Supervisor Agent** to the private HR knowledge base, public web fallback, or direct response.
+3. Retrieves and grades internal **Pinecone** evidence before answering.
+4. Falls back to **Tavily** web search only when internal evidence is weak, grades web evidence, rewrites weak queries (bounded retry), and attaches **mandatory HR-validation disclaimers**.
+5. Tracks **latency, token usage, estimated USD cost, and execution traces** per request in SQLite.
+6. Exposes an **Admin-protected 4-workspace UI** for chat, document ingestion, LLM-as-a-judge evaluations, and observability.
 
-> “How many annual leave days do employees receive?”
+---
 
-The answer exists in the private company HR knowledge base, so the system should answer from internal policy without searching the public internet.
+## Architecture Overview
 
-Another employee asks:
-
-> “What are the latest public holiday rules in Bangladesh?”
-
-The internal KB may not contain current public information. The system should recognize weak private evidence, use external search, grade the evidence, and clearly identify the answer as external information requiring HR validation.
-
-### Business Goal
-Build a secure HR Policy Copilot that:
-
-1. Searches trusted private HR knowledge first.
-2. Checks whether retrieved evidence is sufficient.
-3. Uses web search only when private knowledge is insufficient.
-4. Rewrites weak queries and retries.
-5. Generates grounded answers.
-6. Shows the LangGraph decision path for transparency and debugging.
-7. Lets authorized HR staff add new company documents.
-
-## 2. Solution
-
-Build an **Enterprise HR Policy & Employee Support Agentic RAG Copilot**. The system searches the trusted private HR knowledge base first, evaluates the retrieved evidence, and only generates a company-policy answer when the evidence is strong. If internal evidence is weak, LangGraph can route the request to Tavily web search. The web evidence is graded as well; if it remains insufficient, the system rewrites the query and retries rather than blindly answering.
-
-| Step | Process |
-|---|---|
-| 1 | Employee asks an HR-related question |
-| 2 | LangGraph routes the request |
-| 3 | Retrieve relevant chunks from the private Pinecone HR knowledge base |
-| 4 | Grade whether the private evidence is strong enough |
-| 5A | GOOD -> Generate a grounded answer from company HR knowledge |
-| 5B | WEAK -> Search the web using Tavily |
-| 6 | Grade the web evidence |
-| 7 | If needed, rewrite the query and retry |
-| 8 | Return the answer, sources, and decision trace |
-
-## 3. Simple Architecture
-
-```
-Employee / HR User
-        ↓
-Frontend / Web UI
-        ↓ 
-     FastAPI
-        ↓
-LangGraph Agentic RAG Controller
-        ↓
- ┌───────────────┬────────────────┐
- ↓               ↓
-Private HR KB    Tavily Web Search
-Pinecone         (fallback only)
- └───────┬───────┘
-         ↓
-OpenAI LLM Grounded Answer
+```text
+Employee Query
+      │
+      ▼
+[Guardrails: Prompt Injection & PII Screening]
+      │
+      ▼
+[Supervisor Agent] ──(direct)──► [Answer Synthesis Agent] ──► Response + Telemetry
+      │
+  (kb_agent)
+      ▼
+[Private KB Agent] ──► Pinecone Retrieval ──► Evidence Grader
+      │                                           │
+      ├── (good) ───────────────────────┐         │ (weak)
+      │                                 │         ▼
+      │                                 │  [Web Research Agent] ──► Tavily Search ──► Evidence Grader
+      │                                 │                                               │
+      │                                 │◄── (good, w/ HR disclaimer) ──────────────────┤
+      │                                 │                                               │ (weak, retries left)
+      │                                 │                                               ▼
+      │                                 │                                      [Query Rewrite] ─┐
+      ▼                                 ▼                                                       │
+[Answer Synthesis Agent] ◄──────────────┘                                      (loops back to KB)
+      │
+      ▼
+SQLite Audit Log + JSON Telemetry + UI Citations & Trace
 ```
 
-## 4. Agentic RAG Workflow
+---
 
-```
-Question
-   ↓
-[1] Route Question
-   ├── Greeting / simple chat ─────────→ Direct Answer
-   │
-   └── HR / policy question
-                ↓
-[2] Retrieve from Private Pinecone KB
-                ↓
-[3] Grade Private Evidence
-       ┌────────┴────────┐
-       │                 │
-     GOOD               WEAK
-       │                 │
-       ▼                 ▼
-Generate from KB   [4] Tavily Web Search
-                         ↓
-                  [5] Grade Web Evidence
-                    ┌────┴─────┐
-                    │          │
-                  GOOD        WEAK
-                    │          │
-                    ▼          ▼
-              Generate Web  [6] Rewrite Query
-                               ↓
-                         Retry Private KB
-                               ↓
-                        Max retry reached?
-                               ↓
-                    Insufficient Evidence
-```
+## Key Features
 
-## 5. Proposed Product Components
+### 1. Modular Architecture & Per-Format Ingestion (`app/ingestion/`)
+- FastAPI routes split cleanly into `app/api/routes/` (`health.py`, `chat.py`, `ingest.py`, `admin.py`).
+- Registry-based ingestion package with dedicated loaders for **`.pdf`, `.docx`, `.md`, `.txt`, `.csv`, and `.xlsx` (`openpyxl`)**.
+- Supports batch ingestion of `data/sample_kb/` and multi-file uploads via the UI or API.
 
-- **LangGraph:** Agentic decision workflow.
-- **Pinecone:** Private embedded HR knowledge.
-- **HuggingFace embeddings:** Vector representations for documents and queries.
-- **Groq/OpenAI/Gemini LLM:** Routing, grading, query rewriting, and grounded generation.
-- **Tavily:** Controlled web fallback when private evidence is insufficient.
-- **FastAPI:** Production backend APIs.
-- **HTML/CSS/JavaScript:** Employee-facing HR assistant interface and workflow trace.
-- **SQLite:** Audit logging for debugging and transparency.
-- **Document ingestion:** Authorized HR staff can add PDF, TXT, Markdown, and DOCX knowledge.
-- **Docker:** Packages the application and its runtime consistently for deployment.
-- **DigitalOcean Cloud:** Hosts the containerized production application.
+### 2. Unified Multi-Provider LLM Factory (`app/core/llm_factory.py`)
+- Switch across **Google Gemini, OpenAI, Anthropic, Groq, and NVIDIA** using `ACTIVE_LLM_PROVIDER` and `ACTIVE_LLM_MODEL`.
+- Optional per-role overrides for **router**, **grader**, and **synthesizer**.
+- `get_structured_llm()` abstracts provider quirks (e.g., Groq `json_mode` handling).
 
-## 6. Technology Stack
+### 3. Structured Observability & Cost Tracking
+- JSON structured logging with per-request `request_id` correlation (`app/core/logging.py`).
+- Token pricing registry (`app/core/pricing.py`) for estimating USD cost per model call.
+- LangChain callback handler (`app/core/observability.py`) capturing input/output tokens, USD cost, latency (ms), and I/O previews.
+- Persisted to **SQLite** (`app/services/audit.py`) with lightweight auto-migrations.
 
-| Layer | Technology | Purpose |
-|---|---|---|
-| Agent workflow | LangGraph | Stateful routing and conditional decisions |
-| LLM | OpenAI/Groq/Gemini | Routing, grading, rewriting, answer generation |
-| Embeddings | Sentence Transformer `all-MiniLM-L6-v2` | Vector embeddings |
-| Vector DB | Pinecone | Private enterprise HR knowledge base |
-| External search | Tavily | Fallback when company HR KB is insufficient |
-| API | FastAPI | Backend and REST endpoints |
-| Frontend | HTML/CSS/JavaScript | Employee-facing interface |
-| Audit | SQLite | Decision-path logging |
-| Packaging | Docker | Reproducible deployment |
+### 4. Guardrails, Compliance & PII Protection (`app/guardrails/`)
+- Regex-based PII detection and handling (`redact`, `flag`, or `block`) for:
+  - `EMAIL`, `PHONE`, `SSN`, `CREDIT_CARD`, `PAN_IN`, `AADHAAR_IN`, `BANK_ACCOUNT`.
+- Prompt-injection screening on incoming chat requests.
+- Mandatory HR-validation disclaimer injected on web-fallback answers.
+- Applied consistently to both `/api/chat` and `/api/ingest`.
 
-## 7. Expected Business Value
+### 5. Multi-Agent LangGraph Refactor (`app/agents/`)
+- Split monolithic workflow into **4 specialized agents**:
+  1. **Supervisor Agent** — routing & retry coordination
+  2. **Private KB Agent** — Pinecone retrieval & evidence grading
+  3. **Web Research Agent** — Tavily search & web evidence grading
+  4. **Answer Synthesis Agent** — grounded answer & citation formatting
+- Isolated sub-states (`states.py`), externalized prompts (`prompts/`), modular tools (`tools/`), and graph orchestration (`graph.py`).
 
-- Reduce repetitive HR support questions.
-- Help employees find and understand policies faster.
-- Prioritize approved private HR knowledge.
-- Reduce unsupported answers through evidence grading.
-- Handle knowledge gaps with controlled web fallback.
-- Provide source and workflow traces for transparency.
-- Create a deployable, production-style HR AI product rather than only a notebook demo.
+### 6. Evaluation Suite (`evals/`)
+- Benchmarks RAG **faithfulness & relevancy** via LLM-as-a-judge alongside routing accuracy, source accuracy, PII handling, latency, and cost.
+- Golden dataset in `evals/hr_golden.jsonl`.
+- Runners (`rag_eval.py`, `agent_eval.py`, `run_evals.py`) save JSON scorecards to `evals/reports/`.
 
-## 8. Project Structure
+### 7. Admin API & Enhanced Health Check
+- `/api/health` surfaces the active LLM provider and model.
+- `X-Admin-Key`-protected `/api/admin/*` endpoints for overview KPIs, filtered audit logs, KB file inventory, batch `sample_kb` ingestion, and evaluation viewing/execution.
 
-```
+---
+
+## UI Workspaces & Interactive Layer
+
+Served directly by FastAPI/Uvicorn with **vanilla HTML, CSS, and JS** (no Node/npm build step required). Cache-busting query strings (e.g., `?v=3`) are appended in `index.html`.
+
+### 4 Workspaces
+1. **Copilot**
+   - Starter prompt cards and auto-resizing composer (`Enter` to send, `Shift+Enter` for newline, 3,000-char counter).
+   - Inline per-answer stats (latency, tokens, cost, LLM calls, PII tags) and source-typed citation cards.
+   - Collapsible Telemetry & Trace rail—clicking any prior assistant message updates the inspector with its exact trace, rewritten query, and input/output token split bar.
+2. **Data Ingestion Hub** *(Admin)*
+   - Multi-file drag-and-drop upload queue (`.pdf`, `.docx`, `.md`, `.txt`, `.csv`, `.xlsx`).
+   - One-click `sample_kb` batch ingest and live chunk/vector/PII outcome cards.
+   - Searchable KB inventory table across `uploads/` and `data/sample_kb/`.
+3. **Evaluations Studio** *(Admin)*
+   - Report selector, KPI summary cards, report history table, and `hr_golden.jsonl` preview.
+   - Pass/fail filtering, expandable LLM-judge justification rows, and a **Run Evaluation Suite** trigger.
+4. **Admin & Observability** *(Admin)*
+   - Session-wide SQLite KPIs (queries, spend, tokens, avg latency, blocked injections, PII redactions).
+   - Source distribution bar, read-only active runtime config (secrets omitted), and a searchable/filterable Audit Log Explorer with a Trace detail modal.
+
+*(Admin, Ingestion, and Evaluation routes reuse `ADMIN_API_KEY`, kept strictly in tab-scoped `sessionStorage` and sent via `X-Admin-Key`.)*
+
+### Rich Rendering & Micro-Interactions
+- **XSS-Safe Markdown & HTML Renderer (`markdown.js`)**: Zero-dependency renderer supporting headings, lists, blockquotes, links, scrollable GFM tables, fenced code blocks with Copy buttons, and sanitized decorative HTML via a `DOMParser` tag allowlist.
+- **Command Palette (`Ctrl+K` / `Cmd+K`)**: Keyboard-navigable overlay to jump workspaces, run starter/test prompts, toggle telemetry or theme, export chat, or lock/unlock admin access.
+- **Live Pipeline & Trace Visualizer**: Sidebar pipeline steps cycle during execution, then highlight the exact path taken (KB, Web, Direct, or Blocked); trace entries expand on click.
+- **Visual Polish**: Subtle aurora/grid backdrop, sliding active sidebar pill, cursor-tracking spotlight glows, click ripples, staggered entrances, animated KPI count-ups, spring modals, toast countdown bars, and `prefers-reduced-motion` support.
+- **Copilot Utilities**: Persistent Light/Dark theme toggle, Export Chat (`.md`), floating `↓ Latest` scroll button, hover actions on user prompts (Edit/Re-ask, Copy), and client-side feedback buttons.
+
+---
+
+## Project Structure
+
+```text
 HR-Nexus/
 ├── app/
-│   ├── api/routes.py
-│   ├── core/config.py
-│   ├── core/logging.py
-│   ├── rag/state.py
-│   ├── rag/vectorstore.py
-│   ├── rag/workflow.py
-│   ├── services/audit.py
-│   ├── services/ingestion.py
-│   ├── services./ingestion_pipeline.py
+│   ├── api/
+│   │   └── routes/
+│   │       ├── health.py
+│   │       ├── chat.py
+│   │       ├── ingest.py
+│   │       └── admin.py
+│   ├── agents/
+│   │   ├── prompts/
+│   │   ├── tools/
+│   │   ├── states.py
+│   │   └── graph.py
+│   ├── core/
+│   │   ├── config.py
+│   │   ├── llm_factory.py
+│   │   ├── logging.py
+│   │   ├── pricing.py
+│   │   └── observability.py
+│   ├── guardrails/
+│   ├── ingestion/
+│   ├── rag/
+│   │   └── vectorstore.py
+│   ├── services/
+│   │   └── audit.py
 │   └── main.py
-├── data/sample_kb/
-│   ├── company_hr_handbook.md
-│   └── hr_operations_runbook.md
+├── data/
+│   └── sample_kb/
+├── evals/
+│   ├── reports/
+│   ├── hr_golden.jsonl
+│   ├── rag_eval.py
+│   ├── agent_eval.py
+│   └── run_evals.py
 ├── static/
-│   ├── css/style.css
-│   └── js/app.js
-├── templates/index.html
+│   ├── css/
+│   │   ├── style.css
+│   │   └── motion.css
+│   └── js/
+│       ├── markdown.js
+│       ├── app.js
+│       └── enhance.js
+├── templates/
+│   └── index.html
 ├── uploads/
 ├── Dockerfile
-├── tests/
-│   ├── test.py
 ├── requirements.txt
 ├── run.py
 └── README.md
 ```
 
-## 9. Setup
+---
 
-### Step 1 — Create and activate a virtual environment
-
-```bash
-python -m venv venv
-```
-
-Windows:
-
-```bash
-venv\Scripts\activate
-```
-
-macOS/Linux:
-
-```bash
-source venv/bin/activate
-```
-
-### Step 2 — Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### Step 3 — Configure environment
-
-Copy `.env.example` to `.env` and add your keys.
+## Configuration (`.env`)
 
 ```env
-OPENAI_API_KEY=your_openai_api_key_here
-GEMINI_API_KEY=your_openai_api_key_here
-GROQ_API_KEY=your_openai_api_key_here
-TAVILY_API_KEY=your_tavily_api_key_here
-PINECONE_API_KEY=your_pinecone_api_key_here
+# Active LLM Selection
+ACTIVE_LLM_PROVIDER=gemini
+ACTIVE_LLM_MODEL=gemini-2.5-flash
 
-PINECONE_INDEX_NAME=fde-hr-policy-rag
-PINECONE_NAMESPACE=company-hr-kb
+# Optional Provider API Keys
+GOOGLE_API_KEY="AI..."
+OPENAI_API_KEY="sk-proj-..."
+ANTHROPIC_API_KEY="sk-ant-..."
+GROQ_API_KEY="gsk_..."
+NVIDIA_API_KEY="nvapi-..."
 
-OPENAI_MODEL=gpt-4o-mini
-GROQ_MODEL=
-GEMINI_MODEL=
+# Embeddings
 EMBEDDING_MODEL=all-MiniLM-L6-v2
+HF_TOKEN="hf_..."
 
-ADMIN_API_KEY=change-me-in-production
+# Pinecone
+PINECONE_API_KEY="pcsk_..."
+PINECONE_INDEX_NAME=nexus-hr-policies-hub
+PINECONE_NAMESPACE=nexus-hr-hub
+
+# Tavily Web Search
+TAVILY_API_KEY="tvly-..."
+
+# App & Admin Auth
 APP_ENV=development
+ADMIN_API_KEY=change-me-in-production
+
+# LangSmith Observability (Optional)
+LANGCHAIN_TRACING_V2="true"
+LANGCHAIN_ENDPOINT="https://api.smith.langchain.com"
+LANGCHAIN_API_KEY="lsv2_..."
+LANGCHAIN_PROJECT="HR-Nexus"
 ```
 
-### Step 4 — Load sample HR knowledge
+---
+
+## Quickstart
 
 ```bash
-python ingest_sample_kb.py
-```
+# 1. Create and activate virtual environment
+python -m venv .venv
+.venv\Scripts\activate   # Windows (or: source .venv/bin/activate on macOS/Linux)
 
-### Step 5 — Run the application
+# 2. Install dependencies
+pip install -r requirements.txt
 
-```bash
+# 3. Configure environment
+cp .env.example .env
+# Fill in your API keys and ADMIN_API_KEY
+
+# 4. Run the server
 python run.py
 ```
 
-Open `http://127.0.0.1:8080` and FastAPI docs at `http://127.0.0.1:8080/docs`.
+Open **`http://127.0.0.1:8080`** in your browser.
 
-## 10. Demo Scenarios
+---
 
-### Demo A — Private KB Success
-Ask: **How many annual leave days do employees receive?**
+## API Reference
 
-Expected path:
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/health` | Public | Service status, active LLM provider & model |
+| `POST` | `/api/chat` | Public | Ask HR-Nexus; returns answer, citations, trace, rewritten query, and telemetry |
+| `POST` | `/api/ingest` | `X-Admin-Key` | Upload & index a document (`.pdf`, `.docx`, `.md`, `.txt`, `.csv`, `.xlsx`) |
+| `GET` | `/api/admin/*` | `X-Admin-Key` | Overview KPIs, filtered audit logs, KB inventory, batch ingest, and eval reports |
 
-```
-Router → KB
-Private KB Retrieval
-KB Grade → GOOD
-Generate from Private KB
-```
+---
 
-### Demo B — Company Policy Question
-Ask: **How many days per week can I work remotely?**
+## Evaluation Suite
 
-Expected result: answer from the internal HR handbook, without web search.
+Run the benchmark suite from the project root:
 
-### Demo C — External / Current Information
-Ask: **What are the latest public holiday rules in Bangladesh?**
-
-Expected path when internal HR documents are insufficient:
-
-```
-Router → KB
-Private KB Retrieval
-KB Grade → WEAK
-Tavily Search
-Web Grade → GOOD
-Web Answer
+```bash
+python evals/run_evals.py
 ```
 
-### Demo D — Weak Query Rewrite
-Ask an ambiguous HR question such as: **What happens if mine is wrong?**
+Scorecards are written as JSON to `evals/reports/` and can be viewed, filtered, and re-triggered directly from the **Evaluations Studio** workspace in the UI.
 
-If neither private nor web evidence is sufficient, the workflow can rewrite the query, retry the KB, and eventually stop with insufficient evidence rather than hallucinating.
+---
 
-## 11. What Changed From the IT Support Reference
+## Security & Compliance
 
-The application structure, graph topology, API shape, retrieval logic, ingestion layer, audit layer, Docker setup, and frontend behavior remain the same. Only domain-specific elements were changed: HR prompts, HR configuration names, UI wording, example questions, sample documents, and documentation.
+- **Admin Auth**: Uses constant-time key comparison (`secrets.compare_digest`) via `X-Admin-Key`; stored only in tab-scoped `sessionStorage` in the browser.
+- **XSS Protection**: All LLM-generated Markdown and HTML pass through a client-side `DOMParser` allowlist sanitizer (`markdown.js`).
+- **PII & Injection Controls**: Automated regex redaction/flagging/blocking for Indian and global PII formats plus prompt-injection screening prior to model invocation.
